@@ -36,20 +36,244 @@ textarea {
 button {
 	padding: 0.4rem 0.9rem;
 }
+button,
+input,
+select {
+	font: inherit;
+}
+select,
+input[type="text"] {
+	max-width: 100%;
+	padding: 0.35rem 0.5rem;
+}
+.button-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.speed-control {
+	display: grid;
+	grid-template-columns: auto minmax(4rem, 1fr) auto;
+	align-items: center;
+	gap: 0.5rem;
+	margin: 0.5rem 0;
+}
+.speed-control input[type="range"] {
+	width: 8rem;
+	max-width: 100%;
+	accent-color: var(--hot);
+}
+.speed-control output {
+	min-width: 6.5em;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+.speed-control label[for="speed-number"] {
+	grid-column: 1;
+	grid-row: 2;
+}
+.speed-control input[type="number"] {
+	grid-column: 2;
+	grid-row: 2;
+	width: 5rem;
+}
+.display-control {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 0.75rem;
+}
+.display-control select {
+	min-width: 12rem;
+}
+@media (max-width: 30rem) {
+	.speed-control {
+		grid-template-columns: minmax(0, 1fr) auto;
+		max-width: 100%;
+	}
+	.speed-control input[type="range"] {
+		grid-column: 1 / -1;
+		grid-row: 2;
+		width: 100%;
+	}
+	.speed-control output {
+		grid-column: 2;
+		grid-row: 1;
+	}
+	.speed-control label[for="speed-number"] {
+		grid-column: 1;
+		grid-row: 3;
+	}
+	.speed-control input[type="number"] {
+		grid-column: 2;
+		grid-row: 3;
+	}
+}
+.display-control,
+canvas,
+.segment-display,
+.register-display {
+	width: 12rem;
+}
+canvas,
+.segment-display,
+.register-display {
+	height: 12rem;
+	box-sizing: border-box;
+}
 canvas {
 	width: 12rem;
-	height: 12rem;
 	image-rendering: pixelated;
 	background: #222;
 }
+.segment-display {
+	display: grid;
+	grid-template-columns: repeat(8, minmax(0, 1fr));
+	grid-template-rows: repeat(8, minmax(0, 1fr));
+	gap: 0.2rem;
+	padding: 0.45rem;
+	background: #181818;
+	border: 1px solid var(--line);
+}
+.segment-display[data-mode="sixteen-segment"] {
+	grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+.segment-display svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+}
+.display-hint {
+	max-width: 32rem;
+	margin: 0.5rem 0 0;
+	font-size: 0.8rem;
+}
+.segment {
+	fill: none;
+	stroke: #3a3a3a;
+	stroke-width: 8;
+	stroke-linecap: round;
+}
+.segment.on {
+	stroke: var(--lit);
+}
+circle.segment {
+	fill: #3a3a3a;
+	stroke: none;
+}
+circle.segment.on {
+	fill: var(--lit);
+}
+.register-display {
+	display: grid;
+	grid-template-columns: 1.25rem 1fr 2.5rem;
+	align-content: center;
+	align-items: center;
+	gap: 1rem 0.5rem;
+	padding: 1rem;
+	background: #222;
+	color: #fff;
+}
+.register-display meter {
+	width: 100%;
+}
+.register-display output {
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+[hidden] {
+	display: none !important;
+}
+.tools {
+	display: grid;
+	gap: 1rem;
+	margin-top: 1.5rem;
+	padding: 1rem 0;
+	border-top: 1px solid var(--line);
+}
+.tool-row,
+.save-control,
+.saved-control {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 0.75rem;
+}
+.form-control {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+.form-control label {
+	font-weight: 600;
+}
+.cookie-note {
+	margin: 0;
+	font-size: 0.875rem;
+}
+.memory-section h2 {
+	margin-bottom: 0.5rem;
+}
 #mem {
 	display: grid;
-	grid-template-columns: repeat(16, 1fr);
+	grid-template-columns: repeat(16, minmax(3.25rem, 1fr));
 	text-align: center;
 	overflow-x: auto;
 }
-#mem span.pc {
+.memory-cell {
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+	padding: 0.2rem 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.memory-cell:focus-visible {
+	position: relative;
+	z-index: 1;
+	outline: 2px solid var(--hot);
+}
+.memory-cell.pc {
 	background: var(--hot);
 	color: #fff;
 	outline: 2px solid var(--line);
+}
+.memory-hint {
+	margin: 0 0 0.5rem;
+}
+.memory-section {
+	min-width: 0;
+	overflow-x: auto;
+}
+@media (max-width: 30rem) {
+	.tool-row,
+	.save-control,
+	.saved-control {
+		align-items: stretch;
+	}
+	.form-control {
+		width: 100%;
+	}
+	.form-control select,
+	.form-control input[type="text"] {
+		flex: 1 1 100%;
+	}
+	.form-control button {
+		flex: 1 1 auto;
+	}
+	.display-control {
+		width: 100%;
+	}
+	.display-control select {
+		flex: 1;
+		min-width: 0;
+	}
 }

@@ -12,20 +12,97 @@
 			<div>
 				<textarea id="code" spellcheck="false" aria-label="Program">
 LDI 1
-STA 192   ; light the first pixel
+STA 192   ; write to the first display cell
 HLT</textarea>
-				<button id="load">Assemble</button>
-				<button id="step">Step</button>
-				<button id="run">Run</button>
+				<div class="button-row">
+					<button id="load">Assemble</button>
+					<button id="step">Step</button>
+					<button id="run">Run</button>
+				</div>
+				<div class="speed-control">
+					<label for="speed">Clock speed</label>
+					<input id="speed" type="range" min="1" max="20" value="10" aria-describedby="speed-value" />
+					<output id="speed-value" for="speed">10 steps/s</output>
+					<label for="speed-number">Custom steps/s</label>
+					<input id="speed-number" type="number" min="1" max="1000" step="1" value="10" />
+				</div>
 				<p id="msg" role="status"></p>
 			</div>
 			<div>
+				<div class="display-control">
+					<label for="display-mode">Display output</label>
+					<select id="display-mode">
+						<option value="matrix">RGB pixel matrix</option>
+						<option value="seven-segment">7-segment (direct control)</option>
+						<option value="eight-segment">8-segment + decimal point</option>
+						<option value="sixteen-segment">16-segment (two bytes per character)</option>
+						<option value="registers">Register meters</option>
+					</select>
+				</div>
 				<canvas id="screen" width="8" height="8"></canvas>
+				<div id="segment-display" class="segment-display" role="img" aria-label="Segment display" aria-describedby="segment-help" hidden></div>
+				<p id="segment-help" class="display-hint" hidden></p>
+				<div id="register-display" class="register-display" hidden>
+					<label for="register-a">A</label>
+					<meter id="register-a" min="0" max="255" value="0"></meter>
+					<output id="register-a-value">0</output>
+					<label for="register-b">B</label>
+					<meter id="register-b" min="0" max="255" value="0"></meter>
+					<output id="register-b-value">0</output>
+				</div>
 				<pre id="regs"></pre>
 			</div>
 		</main>
-		<h2>Memory</h2>
-		<div id="mem"></div>
+		<section class="tools" aria-label="Memory and program tools">
+			<div class="tool-row">
+				<div class="form-control">
+					<label for="memory-size">Memory size</label>
+					<select id="memory-size">
+						<option value="128">128 bytes</option>
+						<option value="192">192 bytes</option>
+						<option value="256" selected>256 bytes</option>
+					</select>
+				</div>
+				<div class="form-control">
+					<label for="memory-format">Memory cell format</label>
+					<select id="memory-format">
+						<option value="hex">Hexadecimal</option>
+						<option value="decimal">Integer</option>
+						<option value="opcode">Opcodes (operands in hex)</option>
+					</select>
+				</div>
+				<div class="form-control">
+					<label for="demo-program">Demo program</label>
+					<select id="demo-program">
+						<option value="display-value">Display a value</option>
+						<option value="counter">Display counter</option>
+						<option value="color-swatch">Color swatches</option>
+						<option value="register-math">Register math</option>
+					</select>
+					<button id="load-demo">Load demo</button>
+				</div>
+			</div>
+			<div class="form-control save-control">
+				<label for="save-name">Save name</label>
+				<input id="save-name" type="text" maxlength="40" placeholder="e.g. My counter" />
+				<button id="save-code">Save code</button>
+				<button id="save-state">Save memory state</button>
+			</div>
+			<div class="form-control saved-control">
+				<label for="saved-items">Saved items</label>
+				<select id="saved-items">
+					<option value="">No saved items</option>
+				</select>
+				<button id="load-saved" disabled>Load selected</button>
+				<button id="delete-saved" disabled>Delete selected</button>
+			</div>
+			<p class="cookie-note">Saved items are stored in this browser's cookies for one year (up to 8 items). Some browsers block cookies for file:// pages; use localhost or HTTPS to save.</p>
+		</section>
+		<section class="memory-section">
+			<h2>Memory</h2>
+			<p class="memory-hint">Edit a cell directly; valid values take effect immediately, even while the CPU is running. Opcode cells accept mnemonics, and other values use the selected format.</p>
+			<div id="mem"></div>
+		</section>
 
 	<script src="./main.js"></script>
 	</body>
