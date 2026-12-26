@@ -3,11 +3,11 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
-		<title>Tiny Computer</title>
+		<title>HACK-8</title>
 		<link rel="stylesheet" href="./style.css">
 	</head>
 	<body>
-		<h1>Tiny Computer</h1>
+		<h1>HACK-8</h1>
 		<main>
 			<div>
 				<textarea id="code" spellcheck="false" aria-label="Program">
@@ -25,6 +25,8 @@ HLT</textarea>
 					<output id="speed-value" for="speed">10 steps/s</output>
 					<label for="speed-number">Custom steps/s</label>
 					<input id="speed-number" type="number" min="1" max="1000" step="1" value="10" />
+					<label for="actual-speed">Measured speed</label>
+					<output id="actual-speed" aria-live="off">Stopped</output>
 				</div>
 				<p id="msg" role="status"></p>
 			</div>
@@ -55,14 +57,6 @@ HLT</textarea>
 		</main>
 		<section class="tools" aria-label="Memory and program tools">
 			<div class="tool-row">
-				<div class="form-control">
-					<label for="memory-size">Memory size</label>
-					<select id="memory-size">
-						<option value="128">128 bytes</option>
-						<option value="192">192 bytes</option>
-						<option value="256" selected>256 bytes</option>
-					</select>
-				</div>
 				<div class="form-control">
 					<label for="memory-format">Memory cell format</label>
 					<select id="memory-format">
@@ -100,7 +94,7 @@ HLT</textarea>
 		</section>
 		<section class="memory-section">
 			<h2>Memory</h2>
-			<p class="memory-hint">Edit a cell directly; valid values take effect immediately, even while the CPU is running. Opcode cells accept mnemonics, and other values use the selected format.</p>
+			<p class="memory-hint">Memory is fixed at 256 bytes (addresses 0-255); addresses 192-255 drive the display. Edit cells directly; valid changes take effect immediately, even while the CPU is running. Opcode cells accept mnemonics, and other values use the selected format.</p>
 			<div id="mem"></div>
 		</section>
 

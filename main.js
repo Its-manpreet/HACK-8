@@ -1,19 +1,21 @@
 const $ = (id) => document.getElementById(id);
-// The position in this list is the opcode number.
-const OPS = ["HLT", "LDI", "LDB", "LDA",
-            "STA", "ADD", "SUB", "ADDI",
-            "SUBI", "TAB", "JMP", "JZ",
-            "JNZ", "STX", "LDX", "INCB",
-            "DECB", "SWP", "NAND", "NOR",
-            "SHR", "SHL"];
+const OPS = ["HLT", "LDI", "LDA", "LDB",
+	        "STA", "ADD", "SUB", "ADDI",
+	        "SUBI", "TAB", "JMP", "JZ",
+	        "JNZ", "STX", "LDX", "INCB",
+	        "DECB", "SWP", "NAND", "NOR",
+	        "SHR", "SHL", "PUSH", "POP",
+	        "CALL", "RET", "PUSHI"];
 const SCREEN_BYTES = 64;
-const MEMORY_SIZES = [128, 192, 256, 512, 1024];
+const MEMORY_SIZE = 256;
+const KEY_ADDR = 190;
+const STATUS_ADDR = 191;
+const PROGRAM_LIMIT = KEY_ADDR; // bytes 0-189 are program, data and stack
+const STACK_TOP = KEY_ADDR;
 const QUICK_SPEED_MAX = 20;
-const MAX_SPEED = 10000;
+const MAX_SPEED = 1000000;
 const MAX_SAVES = 8;
-const SAVE_INDEX_COOKIE = "tinyComputerSaves";
-const SAVE_COOKIE_PREFIX = "tinyComputerSave_";
-const ADDRESS_OPS = new Set(["LDB", "LDA", "STA", "JMP", "JZ", "JNZ", "STX", "LDX"]);
+const SAVE_KEY = "tinyComputerSaves";
 const SEGMENTS_7 = [
 	["A", "M 18 14 H 82"],
 	["B", "M 86 22 V 76"],
@@ -41,134 +43,238 @@ const SEGMENTS_16 = [
 	["L", "M 50 21 V 77"],
 	["M", "M 50 98 V 159"],
 ];
-let mem = new Uint8Array(MEMORY_SIZES.includes(Number($("memory-size").value)) ? Number($("memory-size").value) : 256);
-let cpu, timer, programBytes = 0, speed = Number($("speed-number").value) || 10;
-let renderedMemoryFormat = null, renderedProgramBytes = -1, renderedMemorySize = 0;
 
+let mem = new Uint8Array(MEMORY_SIZE);
+let cpu, programBytes = 0, speed = Number($("speed-number").value) || 10;
+let frame = null; // requestAnimationFrame id while running
+let speedSampleStart = 0, speedSampleSteps = 0;
+let renderedMemoryFormat = null, renderedProgramBytes = -1;
+
+// ---------- keyboard ----------
+const READY_BIT = 0x80;
+const BTN_MASK = {
+	ArrowUp: 0x40, ArrowDown: 0x20, ArrowLeft: 0x10, ArrowRight: 0x08,
+	" ": 0x04, a: 0x02, A: 0x02, b: 0x01, B: 0x01,
+};
+// Tab and Escape are left alone so keyboard users can move around the page.
+const SPECIAL_KEY_CODES = {
+	Backspace: 8, Enter: 13, Delete: 127,
+	ArrowUp: 128, ArrowDown: 129, ArrowLeft: 130, ArrowRight: 131,
+};
+
+let keyQueue = [];
+let keyReady = false;
+let currentKey = 0;
+let heldButtons = 0;
+
+function syncInputMMIO() {
+	if (!keyReady && keyQueue.length > 0) {
+		currentKey = keyQueue.shift();
+		keyReady = true;
+	}
+	mem[KEY_ADDR] = keyReady ? currentKey : 0;
+	mem[STATUS_ADDR] = (keyReady ? READY_BIT : 0) | heldButtons;
+}
+
+function clearInputState() {
+	keyQueue = [];
+	keyReady = false;
+	currentKey = 0;
+	heldButtons = 0;
+	syncInputMMIO();
+}
+
+// Reading the key byte uses up that key, so the next one can arrive.
+function read(address) {
+	const value = mem[address];
+	if (address === KEY_ADDR && keyReady) {
+		keyReady = false;
+		syncInputMMIO();
+	}
+	return value;
+}
+
+function isTypingTarget(el) {
+	if (!el) return false;
+	return ["TEXTAREA", "INPUT", "SELECT"].includes(el.tagName) || el.isContentEditable;
+}
+
+// Keys go to the program while it runs, or when no control has focus.
+function wantsKey(e) {
+	if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return false;
+	return frame !== null || e.target === document.body || e.target === $("screen");
+}
+
+window.addEventListener("keydown", (e) => {
+	if (!wantsKey(e)) return;
+	const code = SPECIAL_KEY_CODES[e.key] ??
+		(e.key.length === 1 && e.key.charCodeAt(0) <= 255 ? e.key.charCodeAt(0) : undefined);
+	if (code === undefined) return;
+	// Only block scrolling and button presses while a program is running.
+	if (frame !== null) e.preventDefault();
+	heldButtons |= BTN_MASK[e.key] ?? 0;
+	if (!e.repeat && keyQueue.length < 16) keyQueue.push(code);
+	syncInputMMIO();
+});
+
+window.addEventListener("keyup", (e) => {
+	if (frame !== null && wantsKey(e) && e.key === " ") e.preventDefault();
+	heldButtons &= ~(BTN_MASK[e.key] ?? 0);
+	syncInputMMIO();
+});
+
+window.addEventListener("blur", () => {
+	heldButtons = 0;
+	syncInputMMIO();
+});
+
+// ---------- CPU ----------
 function screenStart() {
 	return mem.length - SCREEN_BYTES;
 }
 
-function normalizeAddress(address) {
-	return ((address % mem.length) + mem.length) % mem.length;
-}
-
 function reset() {
-	cpu = { a: 0, b: 0, pc: 0, z: false, halted: false };
+	cpu = { a: 0, b: 0, pc: 0, sc: STACK_TOP, z: false, halted: false };
+	clearInputState();
 }
 
-function assemble(src, memorySize = mem.length) {
+function assemble(src) {
 	const bytes = [];
+	const labels = new Map();
+	const fixups = []; // jumps, resolved once every label is known
+	const JUMP_OPS = new Set(["JMP", "JZ", "JNZ", "CALL"]);
+	const NO_ARG = new Set(["HLT", "ADD", "SUB", "TAB", "SWP", "NAND", "NOR", "SHR", "SHL", "POP", "RET"]);
+
 	src.split("\n").forEach((raw, i) => {
 		const line = raw.split(";")[0].trim();
 		if (!line) return;
-		const [name, arg = "0"] = line.split(/\s+/);
-		const op = OPS.indexOf(name.toUpperCase());
-		const n = Number(arg);
-		if (op < 0) throw Error(`Line ${i + 1}: unknown instruction ${name}`);
-		if (!Number.isInteger(n) || n < 0 || n > 255) throw Error(`Line ${i + 1}: use a number from 0 to 255`);
-		if (ADDRESS_OPS.has(OPS[op]) && n >= memorySize) {
-			throw Error(`Line ${i + 1}: address must be below ${memorySize} for the selected memory size`);
+		const fail = (text) => { throw Error(`Line ${i + 1}: ${text}`); };
+
+		if (line.startsWith(":")) {
+			const label = line.slice(1).trim();
+			if (!/^[A-Za-z_]\w*$/.test(label)) fail("put a label on its own line, using letters, digits or _");
+			if (labels.has(label)) fail(`duplicate label ${label}`);
+			labels.set(label, bytes.length);
+			return;
 		}
-		bytes.push(op, n); // every instruction is 2 bytes
+
+		const [name, arg, ...extra] = line.split(/\s+/);
+		let upper = name.toUpperCase();
+		if (!OPS.includes(upper)) fail(`unknown instruction ${name}`);
+		if (extra.length || (NO_ARG.has(upper) && arg !== undefined)) fail("too many values");
+		// "PUSH" pushes A; "PUSH 5" (even "PUSH 0") pushes the number.
+		if (upper === "PUSH" && arg !== undefined) upper = "PUSHI";
+		if ((upper === "PUSHI" || JUMP_OPS.has(upper)) && arg === undefined) fail(`${name} needs a value`);
+
+		let n = upper === "INCB" || upper === "DECB" ? 1 : 0;
+		if (arg !== undefined) {
+			if (JUMP_OPS.has(upper) && /^[A-Za-z_]/.test(arg)) {
+				fixups.push({ line: i + 1, at: bytes.length + 1, label: arg });
+			} else {
+				n = Number(arg);
+				if (!Number.isInteger(n) || n < 0 || n > 255) fail("use a number from 0 to 255");
+				if (JUMP_OPS.has(upper)) fixups.push({ line: i + 1, at: bytes.length + 1 });
+			}
+		}
+		bytes.push(OPS.indexOf(upper), n);
 	});
-	if (bytes.length > memorySize - SCREEN_BYTES) {
-		throw Error(`Program is too long (${(memorySize - SCREEN_BYTES) / 2} instructions at most at this memory size)`);
+
+	if (bytes.length > PROGRAM_LIMIT) {
+		throw Error(`Program is too long (${PROGRAM_LIMIT / 2} instructions at most)`);
+	}
+
+	for (const { line, at, label } of fixups) {
+		if (label !== undefined) {
+			if (!labels.has(label)) throw Error(`Line ${line}: unknown label ${label}`);
+			bytes[at] = labels.get(label);
+		}
+		// A jump to the very end lands on a zero byte, which is HLT.
+		if (bytes[at] > bytes.length || bytes[at] % 2 !== 0) {
+			throw Error(`Line ${line}: jump target must be an instruction in the program`);
+		}
 	}
 	return bytes;
 }
 
-function step() {
-	if (cpu.halted) return;
-	const op = mem[cpu.pc],
-		n = mem[(cpu.pc + 1) % mem.length]; // fetch
-	cpu.pc = (cpu.pc + 2) % mem.length;
-	switch (
-		OPS[op] // decode, execute
-	) {
-		case "HLT":
-			cpu.halted = true;
-			break;
-		case "LDI":
-			cpu.a = n;
-			break;
-		case "STA":
-			mem[normalizeAddress(n)] = cpu.a;
-			break;
-		case "LDA":
-			cpu.a = mem[normalizeAddress(n)];
-			break;
-		case "LDB":
-			cpu.b = mem[normalizeAddress(n)];
-			break;
-		case "ADD":
-			cpu.a = cpu.a + cpu.b;
-			break;
-		case "SUB":
-			cpu.a = cpu.a - cpu.b;
-			break;
-		case "ADDI":
-			cpu.a = cpu.a + n;
-			break;
-		case "SUBI":
-			cpu.a = cpu.a - n;
-			break;
-        case "TAB":
-            cpu.b = cpu.a;
-            break;
-        case "JMP":
-            cpu.pc = normalizeAddress(n);
-            break;
-        case "JZ":
-            if (cpu.z) {cpu.pc = normalizeAddress(n)};
-            break;
-        case "JNZ":
-            if (!cpu.z) {cpu.pc = normalizeAddress(n)};
-            break;
-        case "STX":
-            mem[normalizeAddress(n + cpu.b)] = cpu.a;
-            break;
-        case "LDX":
-            cpu.a = mem[normalizeAddress(n + cpu.b)];
-            break;
-        case "INCB":
-            cpu.b = (cpu.b + n) & 255;
-            break;
-        case "DECB":
-            cpu.b = (cpu.b - n) & 255;
-            break;
-        case "SWP":
-            let temp = cpu.b;
-            cpu.b = cpu.a;
-            cpu.a = temp;
-            break;
-        case "NAND":
-            cpu.a = ~(cpu.a & cpu.b) & 255;
-            break;
-        case "NOR":
-            cpu.a = ~(cpu.a | cpu.b) & 255;
-            break;
-        case "SHR":
-            cpu.a = (cpu.a >> 1) & 255;
-            break;
-        case "SHL":
-            cpu.a = (cpu.a << 1) & 255;
-            break;
-		default:
-			cpu.halted = true;
-			$("msg").textContent = `${OPS[op] || op} is not built yet`;
-	}
-	cpu.z = cpu.a === 0;
+function fault(message) {
+	cpu.halted = true;
+	$("msg").textContent = message;
 }
 
+function push(value) {
+	if (cpu.sc <= programBytes) return fault("Stack overflow: it reached your program.");
+	cpu.sc -= 1;
+	mem[cpu.sc] = value;
+}
+
+function pop() {
+	if (cpu.sc >= STACK_TOP) {
+		fault("Stack is empty: POP or RET without a matching PUSH or CALL.");
+		return null;
+	}
+	return mem[cpu.sc++];
+}
+
+function step() {
+	syncInputMMIO();
+    if (cpu.pc === KEY_ADDR) { cpu.halted = true; return; }
+	if (cpu.halted) return;
+	const op = mem[cpu.pc], n = mem[(cpu.pc + 1) % MEMORY_SIZE]; // fetch
+	cpu.pc = (cpu.pc + 2) % MEMORY_SIZE;
+	let flagSource = null; // value Z should test, if not A
+	switch (OPS[op]) { // decode, execute
+		case "HLT": cpu.halted = true; break;
+		case "LDI": cpu.a = n; break;
+		case "STA": mem[n] = cpu.a; break;
+		case "LDA": cpu.a = read(n); break;
+		case "LDB": cpu.b = read(n); break;
+		case "ADD": cpu.a = (cpu.a + cpu.b) & 255; break;
+		case "SUB": cpu.a = (cpu.a - cpu.b) & 255; break;
+		case "ADDI": cpu.a = (cpu.a + n) & 255; break;
+		case "SUBI": cpu.a = (cpu.a - n) & 255; break;
+		case "TAB": cpu.b = cpu.a; break;
+		case "JMP": cpu.pc = n; break;
+		case "JZ": if (cpu.z) cpu.pc = n; return; // jumps keep Z
+		case "JNZ": if (!cpu.z) cpu.pc = n; return;
+		case "STX": mem[(n + cpu.b) & 255] = cpu.a; break;
+		case "LDX": cpu.a = read((n + cpu.b) & 255); break;
+		case "INCB": cpu.b = (cpu.b + n) & 255; flagSource = cpu.b; break;
+		case "DECB": cpu.b = (cpu.b - n) & 255; flagSource = cpu.b; break;
+		case "SWP": [cpu.a, cpu.b] = [cpu.b, cpu.a]; break;
+		case "NAND": cpu.a = ~(cpu.a & cpu.b) & 255; break;
+		case "NOR": cpu.a = ~(cpu.a | cpu.b) & 255; break;
+		case "SHR": cpu.a >>= 1; break;
+		case "SHL": cpu.a = (cpu.a << 1) & 255; break;
+		case "PUSH": push(cpu.a); return;
+		case "PUSHI": push(n); return;
+		case "POP": {
+			const value = pop();
+			if (value === null) return;
+			cpu.a = value;
+			break;
+		}
+		case "CALL":
+			push(cpu.pc);
+			if (!cpu.halted) cpu.pc = n;
+			return;
+		case "RET": {
+			const value = pop();
+			if (value !== null) cpu.pc = value;
+			return;
+		}
+		default:
+			fault(`Unknown opcode ${op}`);
+			return;
+	}
+	cpu.z = (flagSource ?? cpu.a) === 0;
+}
+
+// ---------- drawing ----------
 function drawPixelMatrix() {
 	const g = $("screen").getContext("2d");
 	for (let i = 0; i < SCREEN_BYTES; i++) {
 		const px = mem[screenStart() + i];
-		const r = ((px >> 5) & 7) * 36;
-		const gCol = ((px >> 2) & 7) * 36;
-		const b = (px & 3) * 85;
-		g.fillStyle = `rgb(${r},${gCol},${b})`;
+		g.fillStyle = `rgb(${((px >> 5) & 7) * 36},${((px >> 2) & 7) * 36},${(px & 3) * 85})`;
 		g.fillRect(i % 8, i >> 3, 1, 1);
 	}
 }
@@ -206,12 +312,9 @@ function drawSegmentDisplay(mode) {
 function formatMemoryCell(value, address) {
 	const hex = value.toString(16).padStart(2, "0");
 	switch ($("memory-format").value) {
-		case "decimal":
-			return String(value);
-		case "opcode":
-			return address < programBytes && address % 2 === 0 ? OPS[value] || hex : hex;
-		default:
-			return hex;
+		case "decimal": return String(value);
+		case "opcode": return address < programBytes && address % 2 === 0 ? OPS[value] || hex : hex;
+		default: return hex;
 	}
 }
 
@@ -220,7 +323,7 @@ function drawMemory() {
 	const cells = container.querySelectorAll(".memory-cell");
 	const format = $("memory-format").value;
 	const rebuild = cells.length !== mem.length || renderedMemoryFormat !== format ||
-		renderedProgramBytes !== programBytes || renderedMemorySize !== mem.length;
+		renderedProgramBytes !== programBytes;
 	if (!rebuild) {
 		for (let address = 0; address < mem.length; address++) {
 			const cell = cells[address];
@@ -229,8 +332,7 @@ function drawMemory() {
 				if (cell.value !== formatted) cell.value = formatted;
 				cell.dataset.renderedValue = formatted;
 			}
-			const isPC = address === cpu.pc;
-			if (cell.classList.contains("pc") !== isPC) cell.classList.toggle("pc", isPC);
+			cell.classList.toggle("pc", address === cpu.pc);
 		}
 		return;
 	}
@@ -239,11 +341,10 @@ function drawMemory() {
 		const hexAddress = address.toString(16).padStart(2, "0");
 		const opcodeCell = address < programBytes && address % 2 === 0;
 		const formatted = formatMemoryCell(value, address);
-		return `<input class="memory-cell ${current}" type="text" value="${formatted}" data-rendered-value="${formatted}" data-address="${address}" data-opcode="${opcodeCell}" aria-label="Memory address ${address}" title="Address 0x${hexAddress} (${address})" maxlength="4" autocomplete="off" spellcheck="false" />`;
+		return `<input class="memory-cell ${current}" type="text" value="${formatted}" data-rendered-value="${formatted}" data-address="${address}" data-opcode="${opcodeCell}" aria-label="Memory address ${address}" title="Address 0x${hexAddress} (${address})" maxlength="5" autocomplete="off" spellcheck="false" />`;
 	}).join("");
 	renderedMemoryFormat = format;
 	renderedProgramBytes = programBytes;
-	renderedMemorySize = mem.length;
 }
 
 function drawDisplays() {
@@ -255,7 +356,7 @@ function drawDisplays() {
 	$("register-display").hidden = mode !== "registers";
 	if (mode === "matrix") drawPixelMatrix();
 	if (segmentMode) drawSegmentDisplay(mode);
-	$("register-a").value = Math.max(0, Math.min(255, cpu.a));
+	$("register-a").value = cpu.a;
 	$("register-a-value").textContent = String(cpu.a);
 	$("register-b").value = cpu.b;
 	$("register-b-value").textContent = String(cpu.b);
@@ -267,6 +368,7 @@ function draw() {
 	drawMemory();
 }
 
+// ---------- memory editing ----------
 function parseMemoryCell(input) {
 	const value = input.value.trim();
 	if ($("memory-format").value === "opcode" && input.dataset.opcode === "true") {
@@ -282,9 +384,8 @@ function parseMemoryCell(input) {
 
 function editMemoryCell(event) {
 	const input = event.target;
-	if (!input || !input.dataset || input.dataset.address === undefined) return;
+	if (!input?.dataset || input.dataset.address === undefined) return;
 	const address = Number(input.dataset.address);
-	if (!Number.isInteger(address) || address < 0 || address >= mem.length) return;
 	const value = parseMemoryCell(input);
 	if (value === null) {
 		$("msg").textContent = $("memory-format").value === "decimal"
@@ -302,10 +403,43 @@ function editMemoryCell(event) {
 	}
 }
 
+// ---------- running ----------
 function stop() {
-	clearTimeout(timer);
-	timer = null;
+	if (frame !== null) cancelAnimationFrame(frame);
+	frame = null;
+	speedSampleSteps = 0;
 	$("run").textContent = "Run";
+	$("actual-speed").textContent = "Stopped";
+}
+
+// Run however many steps are due since the last frame, then draw once.
+function run() {
+	let last = performance.now(), due = 0;
+	speedSampleStart = last;
+	speedSampleSteps = 0;
+	$("actual-speed").textContent = "Measuring...";
+	const tick = (now) => {
+		due += Math.max(0, Math.min(now - last, 100)) * speed / 1000;
+		last = now;
+		let ran = 0;
+		while (due >= 1 && !cpu.halted) {
+			step();
+			due -= 1;
+			ran++;
+		}
+		speedSampleSteps += ran;
+		const elapsed = now - speedSampleStart;
+		if (elapsed >= 1000) {
+			$("actual-speed").textContent = `${Math.round(speedSampleSteps * 1000 / elapsed)} steps/s`;
+			speedSampleStart = now;
+			speedSampleSteps = 0;
+		}
+		if (ran > 0) draw();
+		if (cpu.halted) return stop();
+		frame = requestAnimationFrame(tick);
+	};
+	$("run").textContent = "Pause";
+	frame = requestAnimationFrame(tick);
 }
 
 function setSpeed(value) {
@@ -318,93 +452,61 @@ function setSpeed(value) {
 	$("speed").value = String(Math.min(speed, QUICK_SPEED_MAX));
 	$("speed-number").value = String(speed);
 	$("speed-value").textContent = `${speed} steps/s`;
-	if (timer !== null) {
-		clearTimeout(timer);
-		scheduleStep();
+	if (frame !== null) {
+		speedSampleStart = performance.now();
+		speedSampleSteps = 0;
+		$("actual-speed").textContent = "Measuring...";
 	}
 }
 
-function scheduleStep() {
-	timer = setTimeout(() => {
-		timer = null;
-		step();
-		draw();
-		if (cpu.halted) return stop();
-		scheduleStep();
-	}, 1000 / speed);
-}
-
-function setMemorySize(size, { preserve = true, redraw = true } = {}) {
-	if (!MEMORY_SIZES.includes(size)) throw Error("Choose a memory size of 128, 192, or 256 bytes");
-	stop();
-	if (size !== mem.length || !preserve) {
-		const oldMemory = mem;
-		mem = new Uint8Array(size);
-		if (preserve) mem.set(oldMemory.subarray(0, Math.min(oldMemory.length, size)));
-		programBytes = preserve ? Math.min(programBytes, size - SCREEN_BYTES) : 0;
-		if (cpu) cpu.pc = normalizeAddress(cpu.pc);
-	}
-	$("memory-size").value = String(size);
-	if (redraw && cpu) draw();
-}
-
-function getCookie(name) {
-	const prefix = `${name}=`;
-	const match = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix));
-	if (!match) return null;
-	try {
-		return decodeURIComponent(match.slice(prefix.length));
-	} catch {
-		throw Error(`The saved browser cookie "${name}" could not be decoded.`);
-	}
-}
-
-function setCookie(name, value) {
-	const encoded = encodeURIComponent(value);
-	if (encoded.length > 3800) throw Error("This save is too large for a browser cookie. Try saving a shorter program.");
-	document.cookie = `${name}=${encoded}; max-age=31536000; path=/; samesite=lax`;
-	if (getCookie(name) !== value) {
-		throw Error("Cookies are unavailable or this save exceeds the browser's cookie limits.");
-	}
-}
-
-function removeCookie(name) {
-	document.cookie = `${name}=; max-age=0; path=/; samesite=lax`;
-	if (getCookie(name) !== null) throw Error(`The browser could not remove the saved cookie "${name}".`);
-}
-
+// ---------- saving (localStorage) ----------
 function readSavedItems() {
-	const stored = getCookie(SAVE_INDEX_COOKIE);
-	if (stored === null) return [];
 	let items;
 	try {
-		items = JSON.parse(stored);
+		items = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "[]");
 	} catch {
-		throw Error("The saved-items cookie is invalid. Delete the tinyComputerSaves cookie to reset it.");
+		throw Error("Saved items could not be read from this browser.");
 	}
-	if (!Array.isArray(items) || items.length > MAX_SAVES || items.some((item) =>
-		!item || typeof item.id !== "string" || !/^[a-z0-9]+$/.test(item.id) ||
-		typeof item.name !== "string" || item.name.length < 1 || item.name.length > 40 ||
-		!["code", "state"].includes(item.type),
-	)) {
-		throw Error("The saved-items cookie has an invalid format.");
+	if (!Array.isArray(items)) throw Error("Saved items have an invalid format.");
+	return items.filter((item) => item && typeof item.id === "string" &&
+		typeof item.name === "string" && typeof item.code === "string");
+}
+
+function writeSavedItems(items) {
+	try {
+		localStorage.setItem(SAVE_KEY, JSON.stringify(items));
+	} catch {
+		throw Error("This browser would not store the save.");
 	}
-	return items;
+}
+
+// Copies the code from old cookie saves into localStorage, then removes those cookies.
+function migrateCookieSaves() {
+	const cookie = (name) => {
+		const found = document.cookie.split("; ").find((part) => part.startsWith(`${name}=`));
+		return found ? JSON.parse(decodeURIComponent(found.slice(name.length + 1))) : null;
+	};
+	const index = cookie("tinyComputerSaves");
+	if (!index) return;
+	const items = readSavedItems();
+	const oldNames = [];
+	for (const { id } of index) {
+		const record = cookie(`tinyComputerSave_${id}`);
+		if (record?.code !== undefined) items.push({ id, name: record.name, type: "code", code: record.code });
+		oldNames.push(`tinyComputerSave_${id}`);
+	}
+	writeSavedItems(items);
+	for (const name of [...oldNames, "tinyComputerSaves"]) {
+		document.cookie = `${name}=; max-age=0; path=/; samesite=lax`;
+	}
 }
 
 function refreshSavedItems(selectedId = $("saved-items").value) {
 	const items = readSavedItems();
 	const select = $("saved-items");
-	select.replaceChildren();
-	const placeholder = document.createElement("option");
-	placeholder.value = "";
-	placeholder.textContent = items.length ? "Choose a saved item" : "No saved items";
-	select.appendChild(placeholder);
+	select.replaceChildren(new Option(items.length ? "Choose a saved item" : "No saved items", ""));
 	for (const item of items) {
-		const option = document.createElement("option");
-		option.value = item.id;
-		option.textContent = `${item.name} (${item.type === "state" ? "memory state" : "code"})`;
-		select.appendChild(option);
+		select.appendChild(new Option(`${item.name} (${item.type === "state" ? "memory state" : "code"})`, item.id));
 	}
 	select.value = items.some((item) => item.id === selectedId) ? selectedId : "";
 	$("load-saved").disabled = !select.value;
@@ -417,102 +519,63 @@ function saveItem(type) {
 	if (name.length > 40) throw Error("Save names must be 40 characters or fewer.");
 	const items = readSavedItems();
 	if (items.length >= MAX_SAVES) throw Error(`You can save up to ${MAX_SAVES} items. Delete one before saving another.`);
-
 	const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-	const record = {
-		version: 1,
-		id,
-		name,
-		type,
-		code: $("code").value,
-		memorySize: mem.length,
-	};
+	const record = { id, name, type, code: $("code").value };
 	if (type === "state") {
 		record.memory = Array.from(mem);
 		record.programBytes = programBytes;
 		record.cpu = { ...cpu };
 	}
-
-	const recordCookie = `${SAVE_COOKIE_PREFIX}${id}`;
-	setCookie(recordCookie, JSON.stringify(record));
-	try {
-		setCookie(SAVE_INDEX_COOKIE, JSON.stringify([...items, { id, name, type }]));
-	} catch (error) {
-		removeCookie(recordCookie);
-		throw error;
-	}
+	writeSavedItems([...items, record]);
 	refreshSavedItems(id);
 	$("msg").textContent = `Saved "${name}" in this browser.`;
 }
 
-function loadSavedItem() {
-	const id = $("saved-items").value;
-	if (!id) throw Error("Choose a saved item first.");
-	const item = readSavedItems().find((savedItem) => savedItem.id === id);
-	if (!item) throw Error("That saved item is no longer available.");
-	const stored = getCookie(`${SAVE_COOKIE_PREFIX}${id}`);
-	if (stored === null) throw Error("The saved item cookie is missing.");
-	let record;
-	try {
-		record = JSON.parse(stored);
-	} catch {
-		throw Error("The selected saved item contains invalid data.");
-	}
-	if (!record || record.version !== 1 || record.id !== id || record.type !== item.type ||
-		typeof record.code !== "string" || !MEMORY_SIZES.includes(record.memorySize)) {
-		throw Error("The selected saved item has an invalid format.");
-	}
+function selectedItem() {
+	const item = readSavedItems().find((saved) => saved.id === $("saved-items").value);
+	if (!item) throw Error("Choose a saved item first.");
+	return item;
+}
 
-	if (record.type === "code") {
-		setMemorySize(record.memorySize, { preserve: false, redraw: false });
-		$("code").value = record.code;
+function loadSavedItem() {
+	const item = selectedItem();
+	if (item.type !== "state") {
+		$("code").value = item.code;
 		load();
 		if (!$("msg").textContent) $("msg").textContent = `Loaded "${item.name}".`;
 		return;
 	}
-
-	if (!Array.isArray(record.memory) || record.memory.length !== record.memorySize ||
-		record.memory.some((value) => !Number.isInteger(value) || value < 0 || value > 255) ||
-		!record.cpu || !Number.isInteger(record.cpu.a) ||
-		!Number.isInteger(record.cpu.b) || record.cpu.b < 0 || record.cpu.b > 255 ||
-		!Number.isInteger(record.cpu.pc) || record.cpu.pc < 0 || record.cpu.pc >= record.memorySize ||
-		typeof record.cpu.z !== "boolean" || typeof record.cpu.halted !== "boolean" ||
-		!Number.isInteger(record.programBytes) || record.programBytes < 0 ||
-		record.programBytes > record.memorySize - SCREEN_BYTES || record.programBytes % 2 !== 0) {
+	const isByte = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
+	const { memory, cpu: saved, programBytes: size } = item;
+	if (!Array.isArray(memory) || memory.length !== MEMORY_SIZE || !memory.every(isByte) ||
+		!saved || ![saved.a, saved.b, saved.pc, saved.sc].every(isByte) || saved.sc > STACK_TOP ||
+		typeof saved.z !== "boolean" || typeof saved.halted !== "boolean" ||
+		!isByte(size) || size > PROGRAM_LIMIT || size % 2 !== 0) {
 		throw Error("The selected memory state contains invalid data.");
 	}
 	stop();
-	$("memory-size").value = String(record.memorySize);
-	mem = Uint8Array.from(record.memory);
-	cpu = { ...record.cpu };
-	programBytes = record.programBytes;
-	$("code").value = record.code;
+	mem = Uint8Array.from(memory);
+	cpu = { ...saved };
+	programBytes = size;
+	clearInputState();
+	$("code").value = item.code;
 	draw();
 	$("msg").textContent = `Restored "${item.name}".`;
 }
 
 function deleteSavedItem() {
-	const id = $("saved-items").value;
-	if (!id) throw Error("Choose a saved item first.");
-	const items = readSavedItems();
-	if (!items.some((item) => item.id === id)) throw Error("That saved item is no longer available.");
-	const remaining = items.filter((item) => item.id !== id);
-	setCookie(SAVE_INDEX_COOKIE, JSON.stringify(remaining));
-	try {
-		removeCookie(`${SAVE_COOKIE_PREFIX}${id}`);
-	} catch (error) {
-		setCookie(SAVE_INDEX_COOKIE, JSON.stringify(items));
-		throw error;
-	}
+	const { id } = selectedItem();
+	writeSavedItems(readSavedItems().filter((item) => item.id !== id));
 	refreshSavedItems();
 	$("msg").textContent = "Deleted the selected saved item.";
 }
 
+// ---------- loading programs ----------
 function loadDemo() {
 	const start = screenStart();
 	const demos = {
 		"display-value": `LDI 42\nSTA ${start}\nHLT`,
-		counter: `LDI 0\nSTA ${start}\nLDA ${start}\nADDI 1\nSTA ${start}\nJMP 4`,
+		counter: `LDI 0\n:loop\nSTA ${start}\nADDI 1\nJMP loop`,
 		"color-swatch": `LDI 255\nSTA ${start}\nLDI 224\nSTA ${start + 1}\nLDI 28\nSTA ${start + 2}\nLDI 3\nSTA ${start + 3}\nHLT`,
 		"register-math": "LDI 7\nTAB\nLDI 35\nADD\nHLT",
 	};
@@ -525,8 +588,8 @@ function loadDemo() {
 
 function load() {
 	stop();
-	reset();
 	mem.fill(0);
+	reset();
 	programBytes = 0;
 	$("msg").textContent = "";
 	try {
@@ -534,88 +597,35 @@ function load() {
 		mem.set(bytes);
 		programBytes = bytes.length;
 	} catch (e) {
-		$("msg").textContent = e.message;
-		cpu.halted = true;
+		fault(e.message);
 	}
 	draw();
 }
 
+// Show any error in the message line instead of failing silently.
+const guard = (action) => () => {
+	try {
+		action();
+	} catch (error) {
+		$("msg").textContent = error.message;
+	}
+};
+
 $("load").onclick = load;
-$("step").onclick = () => {
-	stop();
-	step();
-	draw();
-};
-$("speed").oninput = () => {
-	setSpeed(Number($("speed").value));
-};
+$("step").onclick = () => { stop(); step(); draw(); };
+$("run").onclick = () => (frame !== null ? stop() : run());
+$("speed").oninput = () => setSpeed(Number($("speed").value));
 $("speed-number").onchange = () => setSpeed(Number($("speed-number").value));
 $("display-mode").onchange = draw;
 $("memory-format").onchange = draw;
 $("mem").oninput = editMemoryCell;
 $("mem").onchange = editMemoryCell;
-$("memory-size").onchange = () => {
-	const oldSize = mem.length;
-	const size = Number($("memory-size").value);
-	try {
-		setMemorySize(size);
-		const removed = oldSize > size ? ` Bytes above ${size - 1} were discarded.` : "";
-		let sourceWarning = "";
-		try {
-			assemble($("code").value, size);
-		} catch (error) {
-			sourceWarning = ` Current source needs adjustment: ${error.message}`;
-		}
-		$("msg").textContent = `Memory set to ${size} bytes; overlapping cells were preserved.${removed}${sourceWarning}`;
-	} catch (error) {
-		$("memory-size").value = String(mem.length);
-		$("msg").textContent = error.message;
-	}
-};
-$("load-demo").onclick = () => {
-	try {
-		loadDemo();
-	} catch (error) {
-		$("msg").textContent = error.message;
-	}
-};
-$("save-code").onclick = () => {
-	try {
-		saveItem("code");
-	} catch (error) {
-		$("msg").textContent = error.message;
-	}
-};
-$("save-state").onclick = () => {
-	try {
-		saveItem("state");
-	} catch (error) {
-		$("msg").textContent = error.message;
-	}
-};
-$("saved-items").onchange = () => refreshSavedItems();
-$("load-saved").onclick = () => {
-	try {
-		loadSavedItem();
-	} catch (error) {
-		$("msg").textContent = error.message;
-	}
-};
-$("delete-saved").onclick = () => {
-	try {
-		deleteSavedItem();
-	} catch (error) {
-		$("msg").textContent = error.message;
-	}
-};
-$("run").onclick = () => {
-	if (timer !== null) return stop();
-	$("run").textContent = "Pause";
-	scheduleStep();
-};
+$("load-demo").onclick = guard(loadDemo);
+$("save-code").onclick = guard(() => saveItem("code"));
+$("save-state").onclick = guard(() => saveItem("state"));
+$("saved-items").onchange = guard(() => refreshSavedItems());
+$("load-saved").onclick = guard(loadSavedItem);
+$("delete-saved").onclick = guard(deleteSavedItem);
 load();
-try {
-	refreshSavedItems();
-} catch (error) {
-	$("msg").textContent = error.message;
-}
+guard(migrateCookieSaves)();
+guard(refreshSavedItems)();
