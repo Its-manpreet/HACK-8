@@ -68,10 +68,8 @@ HLT</textarea>
 				<div class="form-control">
 					<label for="demo-program">Demo program</label>
 					<select id="demo-program">
-						<option value="display-value">Display a value</option>
-						<option value="counter">Display counter</option>
-						<option value="color-swatch">Color swatches</option>
-						<option value="register-math">Register math</option>
+						<option value="rainbow-sweep">Rainbow color sweep (RGB matrix)</option>
+						<option value="segment-spinner">Spinning ring (7-segment)</option>
 					</select>
 					<button id="load-demo">Load demo</button>
 				</div>
@@ -97,6 +95,10 @@ HLT</textarea>
 			<p class="memory-hint">Memory is fixed at 256 bytes (addresses 0-255); addresses 192-255 drive the display. Edit cells directly; valid changes take effect immediately, even while the CPU is running. Opcode cells accept mnemonics, and other values use the selected format.</p>
 			<div id="mem"></div>
 		</section>
+		<footer class="site-links">
+			<a href="./README.md">README and usage guide</a>
+			<a href="https://github.com/Its-manpreet/HACK-8" target="_blank" rel="noopener noreferrer">GitHub repository</a>
+		</footer>
 
 	<script src="./main.js"></script>
 	</body>

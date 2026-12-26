@@ -270,6 +270,14 @@ circle.segment.on {
 	min-width: 0;
 	overflow-x: auto;
 }
+.site-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem 1rem;
+	margin-top: 1.5rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--line);
+}
 @media (max-width: 30rem) {
 	.tool-row,
 	.save-control,

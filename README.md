@@ -3,32 +3,32 @@ A simple 8 bit CPU emulator. built in javascript. runs in a browser.
 
 ## Instructions
 
-`HLT` - halt the CPU
-`LDI n` - load immediate value n into register A
-`STA n` - store value from register A into memory at n
-`LDA n` - load value from memory at n into register A
-`LDB n` - load value from memory at n into register B
-`ADD` - add value from register B to register A
-`SUB` - subtract value from register B from register A
-`ADDI n` - add immediate value n to register A
-`SUBI n` - subtract immediate value n from register A
-`TAB` - transfer value from register A to register B
-`JMP n` - jump to instruction at memory address n
-`JZ n` - jump to instruction at memory address n if register A is zero
-`JNZ n` - jump to instruction at memory address n if register A is not zero
-`STX n` - store value from register A into memory at address n + register B (indexed store)
-`LDX n` - load value from memory at address n + register B into register A (indexed load)
-`INCB n` - increment register B by n
-`DECB n` - decrement register B by n
-`SWP` - swap values between register A and register B
-`NAND` - bitwise NAND operation between register A and register B, result stored in register A
-`NOR` - bitwise NOR operation between register A and register B, result stored in register A
-`SHR` - shift register A right by 1 bit
-`SHL` - shift register A left by 1 bit
-`PUSH n` - push value n (register A if n is 0) onto the stack
-`POP` - pop value from the stack into register A
-`CALL n` - move to instruction at memory address n (push return address onto stack)
-`RET` - return to address popped from the stack
+1. `HLT` - halt the CPU
+2. `LDI n` - load immediate value n into register A
+3. `STA n` - store value from register A into memory at n
+4. `LDA n` - load value from memory at n into register A
+5. `LDB n` - load value from memory at n into register B
+6. `ADD` - add value from register B to register A
+7. `SUB` - subtract value from register B from register A
+8. `ADDI n` - add immediate value n to register A
+9. `SUBI n` - subtract immediate value n from register A
+10. `TAB` - transfer value from register A to register B
+11. `JMP n` - jump to instruction at memory address n
+12. `JZ n` - jump to instruction at memory address n if register A is zero
+13. `JNZ n` - jump to instruction at memory address n if register A is not zero
+14. `STX n` - store value from register A into memory at address n + register B (indexed store)
+15. `LDX n` - load value from memory at address n + register B into register A (indexed load)
+16. `INCB n` - increment register B by n
+17. `DECB n` - decrement register B by n
+18. `SWP` - swap values between register A and register B
+19. `NAND` - bitwise NAND operation between register A and register B, result stored in register A
+20. `NOR` - bitwise NOR operation between register A and register B, result stored in register A
+21. `SHR` - shift register A right by 1 bit
+22. `SHL` - shift register A left by 1 bit
+23. `PUSH n` - push value n (register A if n is 0) onto the stack
+24. `POP` - pop value from the stack into register A
+25. `CALL n` - move to instruction at memory address n (push return address onto stack)
+26. `RET` - return to address popped from the stack
 
 ## Displays and memory
 
@@ -55,7 +55,10 @@ If you wire in the 2-byte keyboard and game-controller MMIO layout discussed for
 
 ## Demos and saves
 
-Choose a demo program to see examples for display output, a looping counter, RGB colors, and register arithmetic. Display demos write to address 192, the start of the fixed display-memory range.
+The demo picker includes two display programs and automatically selects the matching output:
+
+- **Rainbow color sweep:** loops through all 64 RGB matrix pixels and shifts the color for each frame. It uses addresses 180-181 for color data and writes pixels starting at 192.
+- **Spinning ring:** rotates a lit segment around a 7-segment character at address 192. The demo picker selects the direct-control 7-segment display.
 
 Save code or a full memory/CPU state using the save controls. Saves are stored in browser cookies for one year, with up to eight items. Saves created with a non-256-byte configuration cannot be restored by this fixed-memory version. Cookie access may be blocked when opening the page as a `file://` URL; use a localhost or HTTPS web server for saves.
 

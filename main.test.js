@@ -134,6 +134,31 @@ test("a labelled loop fills the whole screen and stops", () => {
 	for (let address = 192; address < 256; address++) assert.equal(t.mem(address), 224);
 });
 
+test("rainbow demo selects the matrix and sweeps through pixels", () => {
+	const t = boot();
+	t.el("demo-program").value = "rainbow-sweep";
+	t.click("load-demo");
+	assert.equal(t.el("display-mode").value, "matrix");
+	assert.match(t.el("code").value, /STX 192\s+; write color to pixel \(192 \+ B\)/);
+
+	t.step(16);
+	assert.equal(t.mem(192), 0);
+	assert.equal(t.mem(193), 3);
+	assert.equal(t.mem(181), 3);
+});
+
+test("segment spinner demo selects the 7-segment display and lights segment A", () => {
+	const t = boot();
+	t.el("demo-program").value = "segment-spinner";
+	t.click("load-demo");
+	assert.equal(t.el("display-mode").value, "seven-segment");
+
+	t.step(2);
+	const first = t.el("segment-display").innerHTML.split("</svg>")[0];
+	assert.match(first, /class="segment on" data-segment="A"/);
+	assert.doesNotMatch(first, /class="segment on" data-segment="B"/);
+});
+
 test("JZ, JNZ, forward labels, hex targets and jumping to the end", () => {
 	const t = boot("LDI 0\nJZ skip\nLDI 99\n:skip\nJNZ 0x0\nJMP end\nLDI 99\n:end");
 	t.runToHalt();

@@ -574,14 +574,51 @@ function deleteSavedItem() {
 function loadDemo() {
 	const start = screenStart();
 	const demos = {
-		"display-value": `LDI 42\nSTA ${start}\nHLT`,
-		counter: `LDI 0\n:loop\nSTA ${start}\nADDI 1\nJMP loop`,
-		"color-swatch": `LDI 255\nSTA ${start}\nLDI 224\nSTA ${start + 1}\nLDI 28\nSTA ${start + 2}\nLDI 3\nSTA ${start + 3}\nHLT`,
-		"register-math": "LDI 7\nTAB\nLDI 35\nADD\nHLT",
+		"rainbow-sweep": {
+			displayMode: "matrix",
+			code: `LDI 0
+STA 180         ; 180 = base color offset
+
+:frame
+LDA 180
+STA 181         ; 181 = current pixel color
+LDI 0
+TAB             ; B = pixel index (0-63)
+
+:draw_loop
+LDA 181
+STX ${start}         ; write color to pixel (192 + B)
+ADDI 3          ; step color value
+STA 181
+INCB
+LDI 64
+SUB             ; 64 - B
+JNZ draw_loop
+
+LDA 180
+ADDI 1          ; shift base color for next frame
+STA 180
+JMP frame`,
+		},
+		"segment-spinner": {
+			displayMode: "seven-segment",
+			code: `:reset
+LDI 1           ; start at segment A (0x01)
+
+:spin
+STA ${start}         ; display segment
+SHL             ; shift left to next segment
+TAB             ; save next value in B
+SUBI 64         ; check if we reached segment G (bit 6 = 64)
+JZ reset        ; if G, wrap back to A
+SWP             ; restore value to A
+JMP spin`,
+		},
 	};
-	const code = demos[$("demo-program").value];
-	if (!code) throw Error("Choose a demo program.");
-	$("code").value = code;
+	const demo = demos[$("demo-program").value];
+	if (!demo) throw Error("Choose a demo program.");
+	$("display-mode").value = demo.displayMode;
+	$("code").value = demo.code;
 	load();
 	if (!$("msg").textContent) $("msg").textContent = "Demo loaded and assembled.";
 }
