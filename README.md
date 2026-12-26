@@ -1,5 +1,5 @@
 # HACK-8
-A simple 8 bit CPU emulator. built in javascript. runs in a browser.
+A simple 8 bit CPU emulator. built in javascript. runs in a browser. avaliable at [https://hack-8.msdhaliwal.in](https://hack-8.msdhaliwal.in).
 
 ## Instructions
 
